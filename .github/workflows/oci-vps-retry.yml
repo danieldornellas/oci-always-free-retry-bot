@@ -1,0 +1,79 @@
+name: OCI Always Free VPS Auto-Retry Bot
+
+on:
+  schedule:
+    # Off-peak minutes (:07 and :37) avoid GitHub Actions :00/:15/:30/:45 cron queues.
+    # 48 runs/day x 1 min = ~1,440 min/month (well within GitHub's 2,000 free private-repo minutes).
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+# Minimal permission needed for the bot to auto-disable this workflow once the VPS is created
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: oci-vps-retry
+  cancel-in-progress: false
+
+jobs:
+  try-create-vps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Attempt to launch OCI VPS
+        env:
+          # Required OCI secrets
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY_PEM: ${{ secrets.OCI_PRIVATE_KEY_PEM }}
+          OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+
+          # Optional OCI overrides (auto-discovered if omitted)
+          OCI_COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID }}
+          OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
+          OCI_IMAGE_ID: ${{ secrets.OCI_IMAGE_ID }}
+          OCI_AVAILABILITY_DOMAINS: ${{ vars.OCI_AVAILABILITY_DOMAINS }}
+
+          # Instance configuration (customize via Repository Variables — no code edits needed!)
+          OCI_INSTANCE_DISPLAY_NAME: ${{ vars.OCI_INSTANCE_DISPLAY_NAME || 'oci-free-vps' }}
+          OCI_SHAPE: ${{ vars.OCI_SHAPE || 'VM.Standard.A1.Flex' }}
+          OCI_OCPUS: ${{ vars.OCI_OCPUS || '2' }}
+          OCI_MEMORY_GB: ${{ vars.OCI_MEMORY_GB || '12' }}
+          OCI_SHAPE_CANDIDATES: ${{ vars.OCI_SHAPE_CANDIDATES || '2:12,1:6' }}
+          OCI_BOOT_VOLUME_GB: ${{ vars.OCI_BOOT_VOLUME_GB || '100' }}
+          OCI_OS_NAME: ${{ vars.OCI_OS_NAME || 'Canonical Ubuntu' }}
+          OCI_OS_VERSION: ${{ vars.OCI_OS_VERSION || '24.04' }}
+          OCI_ALLOW_PAID_SHAPE: ${{ vars.OCI_ALLOW_PAID_SHAPE || 'false' }}
+          OCI_SKIP_IF_ANY_A1_EXISTS: ${{ vars.OCI_SKIP_IF_ANY_A1_EXISTS || 'true' }}
+          OCI_ATTEMPTS_PER_RUN: ${{ vars.OCI_ATTEMPTS_PER_RUN || '2' }}
+          OCI_RETRY_DELAY_SECONDS: ${{ vars.OCI_RETRY_DELAY_SECONDS || '20' }}
+
+          # Optional notifications (set any combination you prefer)
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          EVOLUTION_API_URL: ${{ secrets.EVOLUTION_API_URL }}
+          EVOLUTION_API_KEY: ${{ secrets.EVOLUTION_API_KEY }}
+          EVOLUTION_INSTANCE: ${{ secrets.EVOLUTION_INSTANCE }}
+          NOTIFY_WHATSAPP_NUMBER: ${{ secrets.NOTIFY_WHATSAPP_NUMBER }}
+
+          # Built-in GitHub token used exclusively to auto-disable this workflow upon success
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_WORKFLOW_FILENAME: oci-vps-retry.yml
+        run: python bot.py
