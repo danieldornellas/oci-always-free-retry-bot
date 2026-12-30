@@ -6,6 +6,7 @@ import sys
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
@@ -149,6 +150,13 @@ def load_config() -> BotConfig:
     return cfg
 
 
+def _is_safe_http_url(url: str) -> bool:
+    if not url:
+        return True
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
 def validate_config(cfg: BotConfig) -> None:
     missing = [
         name
@@ -168,16 +176,33 @@ def validate_config(cfg: BotConfig) -> None:
     if "BEGIN" not in cfg.private_key_pem or "PRIVATE KEY" not in cfg.private_key_pem:
         raise ValueError("OCI_PRIVATE_KEY_PEM does not look like a valid PEM private key.")
 
+    for env_name, url_val in [
+        ("NTFY_TOPIC_URL", cfg.ntfy_topic_url),
+        ("DISCORD_WEBHOOK_URL", cfg.discord_webhook_url),
+        ("EVOLUTION_API_URL", cfg.evolution_api_url),
+    ]:
+        if not _is_safe_http_url(url_val):
+            raise ValueError(f"Invalid URL in {env_name}: must start with http:// or https://.")
+
+    combos = cfg.shape_candidates or [(cfg.ocpus, cfg.memory_gb)]
+    if cfg.shape.endswith(".Flex"):
+        for cand_ocpus, cand_mem in combos:
+            if cand_ocpus <= 0:
+                raise ValueError(f"Invalid OCI_OCPUS={cand_ocpus}: must be greater than 0.")
+            if cand_mem <= 0:
+                raise ValueError(f"Invalid OCI_MEMORY_GB={cand_mem}: must be greater than 0.")
+    if cfg.boot_volume_gb < 50:
+        raise ValueError(f"Invalid OCI_BOOT_VOLUME_GB={cfg.boot_volume_gb}: OCI minimum is 50 GB.")
+
     # Always Free safety guard to prevent accidental billing
     if not cfg.allow_paid_shape:
         if cfg.shape == "VM.Standard.A1.Flex":
-            combos = cfg.shape_candidates or [(cfg.ocpus, cfg.memory_gb)]
             for cand_ocpus, cand_mem in combos:
-                if cand_ocpus <= 0 or cand_ocpus > 4:
+                if cand_ocpus > 4:
                     raise ValueError(
                         f"Always Free safety guard: OCI_OCPUS={cand_ocpus} exceeds the free tier limit (1-4)."
                     )
-                if cand_mem <= 0 or cand_mem > 24:
+                if cand_mem > 24:
                     raise ValueError(
                         f"Always Free safety guard: OCI_MEMORY_GB={cand_mem} exceeds the free tier limit (1-24 GB)."
                     )
@@ -186,7 +211,7 @@ def validate_config(cfg: BotConfig) -> None:
                 f"Always Free safety guard: shape '{cfg.shape}' is not Always Free. "
                 "Use 'VM.Standard.A1.Flex' or 'VM.Standard.E2.1.Micro', or set OCI_ALLOW_PAID_SHAPE=true."
             )
-        if cfg.boot_volume_gb < 50 or cfg.boot_volume_gb > 200:
+        if cfg.boot_volume_gb > 200:
             raise ValueError(
                 f"Always Free safety guard: OCI_BOOT_VOLUME_GB={cfg.boot_volume_gb} must be between 50 and 200 GB."
             )
@@ -215,8 +240,8 @@ def is_capacity_or_transient_error(exc: Exception) -> bool:
 
 
 def send_notifications(cfg: BotConfig, title: str, message: str) -> None:
-    """Send launch notification to all configured channels."""
-    if cfg.ntfy_topic_url:
+    """Send launch notification to all configured channels (never logs webhook URLs or tokens)."""
+    if cfg.ntfy_topic_url and _is_safe_http_url(cfg.ntfy_topic_url):
         try:
             requests.post(
                 cfg.ntfy_topic_url,
@@ -226,7 +251,7 @@ def send_notifications(cfg: BotConfig, title: str, message: str) -> None:
             )
             logger.info("Notification sent via ntfy.")
         except Exception as exc:
-            logger.warning("Failed to send ntfy notification: %s", exc)
+            logger.warning("Failed to send ntfy notification (%s).", type(exc).__name__)
 
     if cfg.telegram_bot_token and cfg.telegram_chat_id:
         try:
@@ -237,9 +262,10 @@ def send_notifications(cfg: BotConfig, title: str, message: str) -> None:
             )
             logger.info("Notification sent via Telegram.")
         except Exception as exc:
-            logger.warning("Failed to send Telegram notification: %s", exc)
+            # Never log exc directly because requests exceptions may contain the bot token URL
+            logger.warning("Failed to send Telegram notification (%s).", type(exc).__name__)
 
-    if cfg.discord_webhook_url:
+    if cfg.discord_webhook_url and _is_safe_http_url(cfg.discord_webhook_url):
         try:
             requests.post(
                 cfg.discord_webhook_url,
@@ -248,9 +274,9 @@ def send_notifications(cfg: BotConfig, title: str, message: str) -> None:
             )
             logger.info("Notification sent via Discord.")
         except Exception as exc:
-            logger.warning("Failed to send Discord notification: %s", exc)
+            logger.warning("Failed to send Discord notification (%s).", type(exc).__name__)
 
-    if cfg.evolution_api_url and cfg.evolution_instance and cfg.notify_whatsapp_number:
+    if cfg.evolution_api_url and _is_safe_http_url(cfg.evolution_api_url) and cfg.evolution_instance and cfg.notify_whatsapp_number:
         try:
             headers = {"Content-Type": "application/json"}
             if cfg.evolution_api_key:
@@ -263,7 +289,7 @@ def send_notifications(cfg: BotConfig, title: str, message: str) -> None:
             )
             logger.info("Notification sent via WhatsApp (Evolution API).")
         except Exception as exc:
-            logger.warning("Failed to send WhatsApp notification: %s", exc)
+            logger.warning("Failed to send WhatsApp notification (%s).", type(exc).__name__)
 
 
 def disable_github_workflow_if_in_actions() -> bool:

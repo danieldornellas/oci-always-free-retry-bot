@@ -209,3 +209,32 @@ def test_auth_error_returns_fatal_error():
     )
     assert res["status"] == "fatal_error"
     assert compute.attempts == ["AD-1"]
+
+
+def test_security_url_validation_and_bounds():
+    with pytest.raises(ValueError, match="NTFY_TOPIC_URL"):
+        bot.validate_config(_base_cfg(ntfy_topic_url="file:///etc/passwd"))
+
+    with pytest.raises(ValueError, match="DISCORD_WEBHOOK_URL"):
+        bot.validate_config(_base_cfg(discord_webhook_url="javascript:alert(1)"))
+
+    with pytest.raises(ValueError, match="OCI_OCPUS"):
+        bot.validate_config(_base_cfg(ocpus=0, shape_candidates=[(0.0, 12.0)], allow_paid_shape=True))
+
+    with pytest.raises(ValueError, match="OCI_BOOT_VOLUME_GB"):
+        bot.validate_config(_base_cfg(boot_volume_gb=10, allow_paid_shape=True))
+
+
+def test_telegram_error_log_does_not_leak_token(monkeypatch, caplog):
+    secret_token = "123456:SUPER_SECRET_BOT_TOKEN_XYZ"
+
+    def boom(url, **kwargs):
+        raise RuntimeError(f"Connection failed for {url}")
+
+    monkeypatch.setattr(bot.requests, "post", boom)
+    with caplog.at_level("WARNING"):
+        bot.send_notifications(_base_cfg(telegram_bot_token=secret_token, telegram_chat_id="999"), "Title", "Body")
+
+    assert secret_token not in caplog.text
+    assert "RuntimeError" in caplog.text
+

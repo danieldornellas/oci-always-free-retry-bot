@@ -18,10 +18,16 @@
 
 param(
     [Parameter(Mandatory = $true)]
+    [ValidatePattern("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
     [string]$Repo,
 
+    [ValidatePattern("^[A-Za-z0-9_.-]+\.ya?ml$")]
     [string]$WorkflowFile = "oci-vps-retry.yml",
+
+    [ValidatePattern("^[A-Za-z0-9_.-]+$")]
     [string]$TaskName = "OCI-VPS-Bot-GitHub-Backup",
+
+    [ValidateRange(5, 1440)]
     [int]$MinMinutesBetweenRuns = 22
 )
 
